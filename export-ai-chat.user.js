@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.6.4
+// @version      1.6.5
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -96,17 +96,44 @@
                 if (el.matches('a[data-testid="chatgpt-citation"]')) {
                     const name = [...el.querySelectorAll('span')].find(s => !s.children.length && !s.closest('[aria-hidden="true"]'))?.textContent.trim() || 'link';
                     const more = el.querySelector('[aria-hidden="true"]')?.textContent.trim();
-                    const u = new URL(el.href);
-                    if (u.searchParams.get('utm_source') === 'chatgpt.com') u.searchParams.delete('utm_source');
-                    return ` ([Source: ${name.replace(/[\[\]]/g, '')}](${md.url(u.href)})${more ? ' ' + more : ''})`;
+                    return ` ([Source: ${name.replace(/[\[\]]/g, '')}](${md.url(this.cleanUrl(el.href))})${more ? ' ' + more : ''})`;
+                }
+                if (el.matches('a[href*="utm_source=chatgpt.com"]')) {
+                    return `[${md.inline(md.children(el, ctx)) || 'link'}](${md.url(this.cleanUrl(el.href))})`;
+                }
+                // Layout answers' citation pills are popovers with no link in the DOM; the sources come from the API.
+                if (el.matches('[data-d-component="popover-trigger"]') && el.querySelector('[data-d-component="favicon"]')) {
+                    const items = this.citeItems(el);
+                    if (items) return ' (' + items.map(i => `[Source: ${(i.title || i.source_label || 'link').replace(/[\[\]]/g, '')}](${md.url(this.cleanUrl(i.url))})`).join(', ') + ')';
+                    console.warn(LOG, 'citation sources not found, exporting the label only');
+                    return ` ([Source: ${el.textContent.trim().replace(/[\[\]]/g, '')}])`;
                 }
             },
-            // Verified 2026-11-03: returns create_time in epoch seconds.
+            cleanUrl(href) {
+                const u = new URL(href);
+                if (u.searchParams.get('utm_source') === 'chatgpt.com') u.searchParams.delete('utm_source');
+                return u.href;
+            },
+            // Verified 2026-11-28: the message's metadata.model_dil_v2 holds the layout as JSX in `code`, where each pill is
+            // a Cite call whose __resolutionId (via `constants`) keys appData.opGenui.componentResults; that result's
+            // state.items are the sources {url, title, source_label}. Pills render in the order of the Cite calls.
+            citeItems(el) {
+                const root = el.closest('[data-dil-response]'), msg = this.conv?.mapping?.[root?.dataset.dilMessageId]?.message;
+                const dil = msg?.metadata?.model_dil_v2;
+                if (!dil) return null;
+                const pills = [...root.querySelectorAll('[data-d-component="popover-trigger"]')].filter(p => p.querySelector('[data-d-component="favicon"]'));
+                const ids = [...dil.code.matchAll(/__dil\.jsx\(Cite,\{[^}]*?"__resolutionId":__dilConstants\["(\d+)"\]/g)].map(m => dil.constants[m[1]]);
+                if (ids.length !== pills.length) return null;
+                const items = dil.appData?.opGenui?.componentResults?.[ids[pills.indexOf(el)]]?.state?.items;
+                return items?.length ? items : null;
+            },
+            // Verified 2026-11-03: returns create_time in epoch seconds. The conversation is kept for citeItems().
             async startDate() {
+                this.conv = null;
                 const id = location.pathname.match(/\/c\/([\w-]+)/)?.[1];
                 if (!id) return null;
                 const session = await Util.fetchJson('/api/auth/session');
-                const conv = await Util.fetchJson(`/backend-api/conversation/${id}`, { headers: { Authorization: `Bearer ${session.accessToken}` } });
+                const conv = this.conv = await Util.fetchJson(`/backend-api/conversation/${id}`, { headers: { Authorization: `Bearer ${session.accessToken}` } });
                 return conv.create_time ? new Date(conv.create_time * 1000) : null;
             }
         },
