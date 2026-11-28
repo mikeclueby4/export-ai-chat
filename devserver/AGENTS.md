@@ -30,6 +30,7 @@ The first output line is `devserver: serving on http://127.0.0.1:8765 …`. If t
 Site notes (verified 2026-11-09):
 - Gemini: the CSP blocks `fetch` to localhost (so use the relay) but allows `eval`. Trusted Types is enforced. The harness evaluates through a named policy (`exportAiChatDev`) and leaves `trustedTypes.defaultPolicy` null, so an `innerHTML` write in the script still throws as it would under Violentmonkey.
 - claude.ai: `fetch` to localhost works, but `script-src` has no `'unsafe-eval'`. The harness falls back to an inline `<script>` carrying the page's own nonce.
+- chatgpt.com (verified 2026-11-28): the CSP blocks `fetch` to localhost, so use the relay, as on Gemini.
 - Navigate to other chats through the site's own links (`a[href*="/app/"]` on Gemini). A full page load drops the injected script.
 
 ## Export and check

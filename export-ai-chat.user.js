@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.6.3
+// @version      1.6.4
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -79,8 +79,14 @@
                 }
                 if (el.matches('[data-code-block]')) {
                     const lang = el.querySelector('[data-markdown-copy="exclude"] > div')?.textContent.trim().toLowerCase();
-                    const code = el.querySelector('[data-code-block-source] code, [data-code-block-source]');
+                    // Single-line blocks hold the code in [data-code-block-source]; multi-line ones in a bare <pre> (2026-11-28).
+                    const code = el.querySelector('[data-code-block-source], pre');
                     return md.fence(ctx, lang === 'plain text' ? 'text' : lang?.replace(/\s+/g, ''), code?.textContent ?? '');
+                }
+                // Layout answers ([data-dil-response]) draw diagrams as cards of boxes and arrow icons, with no edges in
+                // the data. Export the box text, like ChatGPT's own fallbackMarkdown, under a note that the arrows are gone.
+                if (el.matches('[data-d-component="card"]') && el.querySelector('[data-d-component="icon"]')) {
+                    return md.block('*[Diagram exported as plain text: arrows and layout are not included]*') + md.block(md.children(el, ctx));
                 }
                 if (el.matches('[data-markdown-copy="inline-code"]')) return md.inlineCode(ctx, el.textContent);
                 if (el.matches('[data-testid="chatgpt-writing-block"]')) {
