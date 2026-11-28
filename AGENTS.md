@@ -44,6 +44,7 @@ Do not edit anything in `reference/`. All development happens in the root `expor
 
   Code blocks are excluded from the checks. Verified 2026-11-09: clean exports of the Deep Research and Debian chats show no toast; renaming the `"44"` key gave "58 footnote(s) without a source"; an HTTP 400 gave an error toast.
 
+- v1.6.3: the button is built with `createElement`/`createElementNS` instead of `innerHTML`, and the pass-through `trustedTypes` default policy is gone, so the host page's Trusted Types protection is untouched. Verified 2026-11-09 on Gemini (Trusted Types enforced, `defaultPolicy` stays `null`): button, icon, menu, toast and all five formats work.
 - v1.5.2: CSV cells starting with `= + - @ tab CR` get a leading `'` (formula injection). The exported HTML carries a `<meta>` CSP (`default-src 'none'; style-src 'unsafe-inline'; img-src data:`), so the saved file runs no script and loads nothing remote. Remote images in it no longer show.
 
 ## Output format (MD)
@@ -89,8 +90,8 @@ All code lives in one IIFE. Line numbers refer to the root `export-ai-chat.user.
 | 317–461 | `SKIP`, `BLOCK_TAGS`, `Md` | Recursive DOM→Markdown walker over the live DOM (read-only): blocks, nested lists, tables, code fences, inline code, links, images, KaTeX, blockquotes. Code is kept behind placeholders so whitespace tidying can't touch it. `shiftHeadings()` does the `###` shift for ready-made (API) Markdown |
 | 463–559 | `Chat` | `collect()` returns `site.api()` turns for non-HTML formats when a site has one; otherwise it looks up the start date and converts each DOM turn. `frontmatter()`, `build(fmt)` per format, `check()` flags API output that looks like a moved field (see v1.6.0), `export()` triggers the Blob download and returns the warnings |
 | 561–587 | `GM_addStyle(...)` | Styles for the floating button and menu, including dark mode |
-| 589–682 | `init()` | Builds the button and menu, runs the async export with progress shown on the button, shows warnings and errors in a toast next to it, handles dragging, places the menu by screen quadrant. The button is anchored bottom-right (`right`/`bottom` offsets saved with `GM_setValue`) and re-clamped to the viewport on `resize`, so it follows window resizing and zoom |
-| 684–688 | Bootstrap | Installs a pass-through `trustedTypes` default policy; runs `init` after 1s, then every 3s (re-injects after SPA navigation) |
+| 589–687 | `init()` | Builds the button and menu, runs the async export with progress shown on the button, shows warnings and errors in a toast next to it, handles dragging, places the menu by screen quadrant. The button is anchored bottom-right (`right`/`bottom` offsets saved with `GM_setValue`) and re-clamped to the viewport on `resize`, so it follows window resizing and zoom |
+| 690–691 | Bootstrap | Runs `init` after 1s, then every 3s (re-injects after SPA navigation). The script writes no HTML strings into the page, so it needs no Trusted Types policy |
 
 ### Per-site DOM selectors (likely to go stale)
 
@@ -127,7 +128,6 @@ The DOM had no canvas content for earlier turns, and the one `inline-preview` re
 - Grok turns still assume strict user/assistant alternation.
 - DOM-based exports (ChatGPT, Grok, and Claude's and Gemini's HTML) contain only the messages currently in the DOM, so lazily rendered or virtualized history can be missing.
 - HTML export embeds raw page `innerHTML`, including site classes and inline SVG, with no sanitizing.
-- It registers a permissive global `trustedTypes` default policy, which weakens the host page's Trusted Types protection. (The Markdown path no longer needs it; the button's `innerHTML` still does.)
 - It uses `document.onmousemove`/`onmouseup` assignments, which can clobber the page's own handlers.
 - Polls `init` every 3s indefinitely.
 

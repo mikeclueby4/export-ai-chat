@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.6.2
+// @version      1.6.3
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -29,7 +29,6 @@
     const CommonUtil = {
         createElement: function(tag, opts = {}) {
             const el = document.createElement(tag);
-            if (opts.html) el.innerHTML = opts.html;
             if (opts.text) el.textContent = opts.text;
             if (opts.className) el.className = opts.className;
             if (opts.style) Object.assign(el.style, opts.style);
@@ -589,9 +588,15 @@
 
     function init() {
         if (document.querySelector('.ai-export-drag-box')) return;
-        const box = CommonUtil.createElement("div", { className: "ai-export-drag-box" });
-        box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;pointer-events:none;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>${exportLabel}</span></div>`;
-        const labelSpan = box.querySelector('span');
+        // Built without innerHTML, so Trusted Types sites need no policy from us.
+        const SVG = 'http://www.w3.org/2000/svg', svg = document.createElementNS(SVG, 'svg'), path = document.createElementNS(SVG, 'path');
+        Object.entries({ viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }).forEach(([k, v]) => svg.setAttribute(k, v));
+        path.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3');
+        svg.appendChild(path);
+        const labelSpan = CommonUtil.createElement("span", { text: exportLabel });
+        const box = CommonUtil.createElement("div", { className: "ai-export-drag-box", childrens: [CommonUtil.createElement("div", {
+            style: { display: 'flex', alignItems: 'center', gap: '8px', pointerEvents: 'none' }, childrens: [svg, labelSpan]
+        })] });
         const menu = CommonUtil.createElement("div", { className: "ai-export-menu-panel" });
         let busy = false, toast = null;
         // Warnings and errors go in a toast next to the button: warnings fade after 10s, errors stay until clicked.
@@ -682,9 +687,6 @@
         document.addEventListener("click", (e) => { if (!box.contains(e.target)) menu.style.display = 'none'; });
     }
 
-    if (typeof trustedTypes !== "undefined" && trustedTypes.defaultPolicy === null) {
-        trustedTypes.createPolicy("default", { createHTML: s => s, createScriptURL: s => s, createScript: s => s });
-    }
     setTimeout(init, 1000);
     setInterval(init, 3000);
 })();
