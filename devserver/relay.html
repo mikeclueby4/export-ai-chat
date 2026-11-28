@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>export-ai-chat relay</title>
+<body>relaying…
+<script>
+// Opened by harness.js from the chat tab. Fetches the script here, where the chat site's CSP doesn't apply, and posts it back.
+fetch('export-ai-chat.user.js', { cache: 'no-store' })
+    .then(r => r.text())
+    .then(src => {
+        opener.postMessage({ exportAiChatSrc: src }, '*');
+        document.body.textContent = 'sent ' + src.length + ' chars';
+        setTimeout(() => close(), 500);
+    })
+    .catch(e => { document.body.textContent = 'failed: ' + e; });
+</script>

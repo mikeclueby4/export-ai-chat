@@ -15,6 +15,7 @@ The userscript adds a draggable floating "EXPORT" button to AI chat sites. Click
 export-ai-chat/
 ├── AGENTS.md                         # This file
 ├── export-ai-chat.user.js            # Our working copy of the userscript (edit this one)
+├── devserver/                        # Local server + in-page harness for browser testing (see devserver/AGENTS.md)
 └── reference/
     └── export-ai-chat.user.js        # Unmodified upstream v1.0.0, kept for reference only
 ```
@@ -151,4 +152,4 @@ The DOM had no canvas content for earlier turns, and the one `inline-preview` re
 
 There are no automated tests. To test manually, install the script in a userscript manager, open a conversation on each supported site, export every format, and check the output: message order, roles, code fences and languages, math, lists, links, and the title/filename.
 
-Quick check without installing: on claude.ai the page can `fetch()` the script from a local HTTP server (with `Access-Control-Allow-Origin: *`) and inject it as a `<script>`. Gemini's CSP blocks fetching the file from localhost, but `eval` is allowed. You can paste the IIFE into the page console. Or, from a real click (popups need a user gesture), `window.open` a localhost relay page that fetches the script and `postMessage`s it to `opener`, then run it with `new Function(src)()`. Gemini sometimes enforces Trusted Types for `new Function`; create the same pass-through `default` policy the script uses first. A previously injected copy keeps polling `init` every 3s and can recreate its own button, so replace `setTimeout(init, 1000)` with `init()` when re-injecting. First stub `GM_addStyle`/`GM_getValue`/`GM_setValue` and wrap `URL.createObjectURL` to capture the Blob, then call the export and read `blob.text()`.
+Quick check without installing: use [devserver/](devserver/AGENTS.md). It serves the working copy on `127.0.0.1:8765`, and `harness.js` loads it into a chat tab: by `fetch` on claude.ai, through a popup relay where the CSP blocks localhost (Gemini). The harness stubs `GM_*`, captures exports as Blobs, and loads the script with `eval` and a named Trusted Types policy, never a `default` one, which would hide `innerHTML` regressions.
