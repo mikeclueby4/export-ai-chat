@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.7.0
+// @version      1.7.1
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -110,23 +110,23 @@
                 turns.forEach(t => { t.md = Md.shiftHeadings(t.md); });
                 const warnings = [];
                 if (missing) warnings.push(`${missing} citation(s) without sources were dropped`);
-                // Other components or private-use citation markers would show up as raw text; flag them.
-                const text = turns.map(t => t.md).join('\n').replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1`*$/gm, '').replace(/`[^`\n]*`/g, '');
-                const tags = [...new Set([...text.matchAll(/<\/?([A-Z]\w*)[\s/>]/g)].map(x => x[1]))];
+                // Components or citation markers left in an answer, outside code, would show up as raw text; flag them.
+                const text = turns.filter(t => t.role === 'assistant').map(t => t.md).join('\n').replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1`*$/gm, '').replace(/`[^`\n]*`/g, '');
+                const tags = [...new Set([...text.matchAll(/<\/?([A-Za-z][\w-]*)[\s/>]/g)].map(x => x[1]))].filter(t => t !== 'br');
                 if (tags.length) warnings.push(`unconverted component tag(s): ${tags.join(', ')}`);
-                if (/[-]/.test(text)) warnings.push('unconverted private-use citation markers');
+                if (/[\ue200-\ue202]/.test(text)) warnings.push('unconverted private-use citation markers');
                 return { startDate: conv.create_time ? new Date(conv.create_time * 1000) : null, turns, warnings };
             },
             // Answers cite in one of two ways (verified 2026-12-03):
             // - Layout answers (metadata.model_dil_v2) hold <Cite refs={[…]}/> tags. `code` has one Cite call per tag, in
             //   the same order, whose __resolutionId (via `constants`) keys appData.opGenui.componentResults; that
             //   result's state.items are {url, title, source_label}. <MemoryCite /> has no sources and is dropped.
-            // - Plain answers hold private-use markers "genui{"citation":…}". metadata.content_references
+            // - Plain answers hold private-use markers "\ue200genui{"citation":…}\ue201". metadata.content_references
             //   has one entry per marker, with the marker as matched_text and items[] of {title, url, supporting_websites[]}.
             apiMd(md, meta) {
                 const src = list => ' (' + list.map(i => `[Source: ${(i.title || i.source_label || 'link').replace(/[\[\]]/g, '')}](${Md.url(i.url)})`).join(', ') + ')';
                 for (const r of meta.content_references || []) {
-                    if (r.items?.length && /^[\s\S]*$/.test(r.matched_text)) {
+                    if (r.items?.length && /^\ue200[\s\S]*\ue201$/.test(r.matched_text)) {
                         md = md.split(r.matched_text).join(src(r.items.flatMap(i => [i, ...(i.supporting_websites || [])])));
                     }
                 }
@@ -144,7 +144,38 @@
                     .replace(/[ \t]+ \(\[Source: /g, ' ([Source: ')
                     // Links carry utm_source=chatgpt.com; drop it.
                     .replace(/([?&])utm_source=chatgpt\.com(&?)/g, (m, a, b) => b ? a : '');
-                return { md: md.trim(), missing };
+                return { md: this.fenceComponents(md).trim(), missing };
+            },
+            // Layout answers also hold blocks of GenUI components (verified 2026-12-03): static layout (card, box, row,
+            // grid, text, caption, icon, badge, svg) and interactive ones with {@body …} state, {#each} loops and
+            // handlers. They can't be rendered here, but their source shows structure the DOM export lost (column order,
+            // which arrow joins which box), so each top-level block goes verbatim into a ```genui fence.
+            // A block starts at a line beginning with "{@" or a lowercase tag, and ends at that tag's closing line.
+            fenceComponents(md) {
+                const lines = md.split('\n'), out = [];
+                let fence = null;
+                for (let i = 0; i < lines.length; i++) {
+                    const l = lines[i];
+                    const f = l.match(/^\s*(`{3,}|~{3,})/)?.[1];
+                    if (fence) { if (f && f[0] === fence[0] && f.length >= fence.length) fence = null; out.push(l); continue; }
+                    if (f) { fence = f; out.push(l); continue; }
+                    // Inside Markdown, e.g. table cells, styled <text color=…>…</text> keeps just its text.
+                    if (!/^(\{@|<[a-z])/.test(l)) { out.push(l.replace(/<text\b[^>]*>(.*?)<\/text>/g, '$1')); continue; }
+                    // Leading {@…} lines belong to the component after them.
+                    let j = i;
+                    while (j < lines.length && lines[j].startsWith('{@')) j++;
+                    const tag = lines[j]?.match(/^<([a-z][\w-]*)/)?.[1];
+                    if (!tag) { out.push(l); continue; }
+                    const close = new RegExp(`</${tag}>\\s*$|/>\\s*$`);
+                    let end = close.test(lines[j]) ? j : -1;
+                    for (let k = j + 1; end < 0 && k < lines.length; k++) if (lines[k] === `</${tag}>`) end = k;
+                    if (end < 0) { out.push(l); continue; }
+                    const block = lines.slice(i, end + 1).join('\n');
+                    const ticks = '`'.repeat(Math.max(3, ...(block.match(/`+/g) || []).map(r => r.length + 1)));
+                    out.push(`${ticks}genui`, block, ticks);
+                    i = end;
+                }
+                return out.join('\n');
             }
         },
         grok: {
