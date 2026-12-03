@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.6.5
+// @version      1.7.0
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -65,76 +65,86 @@
             labels: { user: 'You said', assistant: 'ChatGPT said' },
             title: () => document.title,
             titleSuffix: /\s*[-|]\s*ChatGPT$/,
+            // DOM selectors are only used for HTML export, which copies the rendered (virtualized) turns.
             // Each message follows a hidden <h4 data-conversation-role> holding "<span>You said:</span><span>You</span>".
             turns: () => [...document.querySelectorAll('h4[data-conversation-role]')]
                 .filter(h => h.nextElementSibling)
                 .map(h => ({ el: h.nextElementSibling, head: h, role: h.dataset.conversationRole === 'user' ? 'user' : 'assistant' })),
             label: t => t.head.querySelector('span')?.textContent,
             content: el => el.querySelector('[class*="MarkdownRoot"], .whitespace-pre-wrap') || el,
-            skip: '[data-markdown-copy="exclude"]',
-            hook(el, ctx, md) {
-                // User text is plain text; keep its line breaks verbatim.
-                if (el.matches('.whitespace-pre-wrap') && !el.closest('[class*="MarkdownRoot"]')) {
-                    return md.block(md.code(ctx, el.textContent.replace(/\s+$/, '')));
-                }
-                if (el.matches('[data-code-block]')) {
-                    const lang = el.querySelector('[data-markdown-copy="exclude"] > div')?.textContent.trim().toLowerCase();
-                    // Single-line blocks hold the code in [data-code-block-source]; multi-line ones in a bare <pre> (2026-11-28).
-                    const code = el.querySelector('[data-code-block-source], pre');
-                    return md.fence(ctx, lang === 'plain text' ? 'text' : lang?.replace(/\s+/g, ''), code?.textContent ?? '');
-                }
-                // Layout answers ([data-dil-response]) draw diagrams as cards of boxes and arrow icons, with no edges in
-                // the data. Export the box text, like ChatGPT's own fallbackMarkdown, under a note that the arrows are gone.
-                if (el.matches('[data-d-component="card"]') && el.querySelector('[data-d-component="icon"]')) {
-                    return md.block('*[Diagram exported as plain text: arrows and layout are not included]*') + md.block(md.children(el, ctx));
-                }
-                if (el.matches('[data-markdown-copy="inline-code"]')) return md.inlineCode(ctx, el.textContent);
-                if (el.matches('[data-testid="chatgpt-writing-block"]')) {
-                    const text = el.dataset.markdownCopyText;
-                    if (text) return md.block(md.code(ctx, text.trim()));
-                }
-                if (el.matches('a[data-testid="chatgpt-citation"]')) {
-                    const name = [...el.querySelectorAll('span')].find(s => !s.children.length && !s.closest('[aria-hidden="true"]'))?.textContent.trim() || 'link';
-                    const more = el.querySelector('[aria-hidden="true"]')?.textContent.trim();
-                    return ` ([Source: ${name.replace(/[\[\]]/g, '')}](${md.url(this.cleanUrl(el.href))})${more ? ' ' + more : ''})`;
-                }
-                if (el.matches('a[href*="utm_source=chatgpt.com"]')) {
-                    return `[${md.inline(md.children(el, ctx)) || 'link'}](${md.url(this.cleanUrl(el.href))})`;
-                }
-                // Layout answers' citation pills are popovers with no link in the DOM; the sources come from the API.
-                if (el.matches('[data-d-component="popover-trigger"]') && el.querySelector('[data-d-component="favicon"]')) {
-                    const items = this.citeItems(el);
-                    if (items) return ' (' + items.map(i => `[Source: ${(i.title || i.source_label || 'link').replace(/[\[\]]/g, '')}](${md.url(this.cleanUrl(i.url))})`).join(', ') + ')';
-                    console.warn(LOG, 'citation sources not found, exporting the label only');
-                    return ` ([Source: ${el.textContent.trim().replace(/[\[\]]/g, '')}])`;
-                }
-            },
-            cleanUrl(href) {
-                const u = new URL(href);
-                if (u.searchParams.get('utm_source') === 'chatgpt.com') u.searchParams.delete('utm_source');
-                return u.href;
-            },
-            // Verified 2026-11-28: the message's metadata.model_dil_v2 holds the layout as JSX in `code`, where each pill is
-            // a Cite call whose __resolutionId (via `constants`) keys appData.opGenui.componentResults; that result's
-            // state.items are the sources {url, title, source_label}. Pills render in the order of the Cite calls.
-            citeItems(el) {
-                const root = el.closest('[data-dil-response]'), msg = this.conv?.mapping?.[root?.dataset.dilMessageId]?.message;
-                const dil = msg?.metadata?.model_dil_v2;
-                if (!dil) return null;
-                const pills = [...root.querySelectorAll('[data-d-component="popover-trigger"]')].filter(p => p.querySelector('[data-d-component="favicon"]'));
-                const ids = [...dil.code.matchAll(/__dil\.jsx\(Cite,\{[^}]*?"__resolutionId":__dilConstants\["(\d+)"\]/g)].map(m => dil.constants[m[1]]);
-                if (ids.length !== pills.length) return null;
-                const items = dil.appData?.opGenui?.componentResults?.[ids[pills.indexOf(el)]]?.state?.items;
-                return items?.length ? items : null;
-            },
-            // Verified 2026-11-03: returns create_time in epoch seconds. The conversation is kept for citeItems().
-            async startDate() {
-                this.conv = null;
+            async conversation() {
                 const id = location.pathname.match(/\/c\/([\w-]+)/)?.[1];
-                if (!id) return null;
+                if (!id) throw new Error('no conversation id in URL');
                 const session = await Util.fetchJson('/api/auth/session');
-                const conv = this.conv = await Util.fetchJson(`/backend-api/conversation/${id}`, { headers: { Authorization: `Bearer ${session.accessToken}` } });
+                return Util.fetchJson(`/backend-api/conversation/${id}`, { headers: { Authorization: `Bearer ${session.accessToken}` } });
+            },
+            // Verified 2026-11-03: create_time is in epoch seconds. Only HTML export uses this; api() has its own date.
+            async startDate() {
+                const conv = await this.conversation();
                 return conv.create_time ? new Date(conv.create_time * 1000) : null;
+            },
+            // All other formats come from the web client's conversation API (verified 2026-12-03): every turn, as the
+            // model's raw Markdown, where the DOM mounts only the turns around the scroll position.
+            async api() {
+                const conv = await this.conversation();
+                // The mapping holds every branch; walk back from the current node.
+                const branch = [];
+                for (let n = conv.current_node; n; n = conv.mapping[n]?.parent) branch.unshift(conv.mapping[n]?.message);
+                // Shown messages are user and assistant text addressed to "all". Tool calls, thoughts, hidden messages and
+                // "commentary" progress notes ("I'll check …") are not shown in the chat.
+                const shown = branch.filter(m => m && ['user', 'assistant'].includes(m.author?.role) && m.recipient === 'all'
+                    && m.content?.content_type === 'text' && m.channel !== 'commentary' && !m.metadata?.is_visually_hidden_from_conversation);
+                const turns = [];
+                let missing = 0;
+                for (const m of shown) {
+                    const role = m.author.role;
+                    let md = m.content.parts.filter(p => typeof p === 'string').join('\n\n').trim();
+                    if (role === 'assistant') {
+                        const r = this.apiMd(md, m.metadata || {});
+                        md = r.md; missing += r.missing;
+                    }
+                    // Consecutive messages of one role are one turn in the chat.
+                    const last = turns.at(-1);
+                    if (last?.role === role) last.md += '\n\n' + md; else turns.push({ role, label: this.labels[role], md });
+                }
+                turns.forEach(t => { t.md = Md.shiftHeadings(t.md); });
+                const warnings = [];
+                if (missing) warnings.push(`${missing} citation(s) without sources were dropped`);
+                // Other components or private-use citation markers would show up as raw text; flag them.
+                const text = turns.map(t => t.md).join('\n').replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1`*$/gm, '').replace(/`[^`\n]*`/g, '');
+                const tags = [...new Set([...text.matchAll(/<\/?([A-Z]\w*)[\s/>]/g)].map(x => x[1]))];
+                if (tags.length) warnings.push(`unconverted component tag(s): ${tags.join(', ')}`);
+                if (/[-]/.test(text)) warnings.push('unconverted private-use citation markers');
+                return { startDate: conv.create_time ? new Date(conv.create_time * 1000) : null, turns, warnings };
+            },
+            // Answers cite in one of two ways (verified 2026-12-03):
+            // - Layout answers (metadata.model_dil_v2) hold <Cite refs={[…]}/> tags. `code` has one Cite call per tag, in
+            //   the same order, whose __resolutionId (via `constants`) keys appData.opGenui.componentResults; that
+            //   result's state.items are {url, title, source_label}. <MemoryCite /> has no sources and is dropped.
+            // - Plain answers hold private-use markers "genui{"citation":…}". metadata.content_references
+            //   has one entry per marker, with the marker as matched_text and items[] of {title, url, supporting_websites[]}.
+            apiMd(md, meta) {
+                const src = list => ' (' + list.map(i => `[Source: ${(i.title || i.source_label || 'link').replace(/[\[\]]/g, '')}](${Md.url(i.url)})`).join(', ') + ')';
+                for (const r of meta.content_references || []) {
+                    if (r.items?.length && /^[\s\S]*$/.test(r.matched_text)) {
+                        md = md.split(r.matched_text).join(src(r.items.flatMap(i => [i, ...(i.supporting_websites || [])])));
+                    }
+                }
+                const dil = meta.model_dil_v2;
+                const ids = dil ? [...dil.code.matchAll(/__dil\.jsx\(Cite,\{[^}]*?"__resolutionId":__dilConstants\["(\d+)"\]/g)].map(x => dil.constants[x[1]]) : [];
+                const tags = md.match(/<Cite\b[^>]*\/>/g) || [];
+                let k = 0, missing = 0;
+                md = md.replace(/ ?<Cite\b[^>]*\/>/g, () => {
+                    const items = ids.length === tags.length ? dil.appData?.opGenui?.componentResults?.[ids[k]]?.state?.items : null;
+                    k++;
+                    if (!items?.length) { missing++; return ''; }
+                    return src(items);
+                }).replace(/[ \t]*<MemoryCite\s*\/>/g, '')
+                    // Markers often follow a space already.
+                    .replace(/[ \t]+ \(\[Source: /g, ' ([Source: ')
+                    // Links carry utm_source=chatgpt.com; drop it.
+                    .replace(/([?&])utm_source=chatgpt\.com(&?)/g, (m, a, b) => b ? a : '');
+                return { md: md.trim(), missing };
             }
         },
         grok: {
