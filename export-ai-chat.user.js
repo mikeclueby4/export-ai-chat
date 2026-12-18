@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.8.0
+// @version      1.8.1
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -315,17 +315,26 @@
             // " [cite: 1, 2]" markers become footnotes [^pre1][^pre2], plus a source list; src maps number → Markdown.
             // The prefix keeps footnotes from different turns of one export apart.
             footnotes(md, src, pre = '') {
-                md = md.replace(/ ?\[cite:\s*([\d,\s]+)\]/g, (m, ns) => ns.split(/,\s*/).map(n => `[^${pre}${n.trim()}]`).join(''));
+                // Reports also hold empty "[cite: ]" markers with no sources; they are dropped.
+                md = md.replace(/ ?\[cite:\s*([\d,\s]*)\]/g, (m, ns) => (ns.match(/\d+/g) || []).map(n => `[^${pre}${n}]`).join(''));
                 const nums = [...src.keys()].sort((a, b) => a - b);
                 if (!nums.length) return md;
                 return md + '\n\n**Sources**\n\n' + nums.map(n => `[^${pre}${n}]: ${src.get(n)}`).join('\n');
             },
-            // A Deep Research report's [5] fields: "44" lists each marker's sources as [, , , [[favicon, url, title, …], number, …]];
-            // "69" holds the visuals (see visual()).
+            // A Deep Research report's [5] fields: "44" lists each marker's sources as [, , , source]; "69" holds the
+            // visuals (see visual()). A source is [[favicon, url, title, …], number, [file], …]: a web page has a url, a
+            // custom MCP connector's result has "custom_mcp__<hash>" there and no title, an uploaded source has "uploaded:<name>",
+            // and a NotebookLM notebook or
+            // Drive file has no [0] but a [2] like the attached-Docs sources, [[[…, path(14)], 20, title, …], …].
+            // A source of any other shape is left out, so its footnotes show up in the missing-source warning.
             reportMd(v, pre) {
                 const f = this.fields(v[5]), src = new Map();
-                for (const [, list] of f['44'] || []) for (const s of list) {
-                    src.set(s[3][1], `[${(s[3][0][2] || 'link').replace(/[\[\]]/g, '')}](${Md.url(s[3][0][1])})`);
+                for (const [, list] of f['44'] || []) for (const [, , , [web, n, file] = []] of list || []) {
+                    const title = s => s.replace(/[\[\]]/g, '');
+                    if (web && /^https?:/.test(web[1])) src.set(n, `[${title(web[2] || 'link')}](${Md.url(web[1])})`);
+                    else if (web?.[1]?.startsWith('custom_mcp__')) src.set(n, 'Custom MCP connector result (no title or link)');
+                    else if (web?.[1]?.startsWith('uploaded:')) src.set(n, title(web[2] || web[1].slice(9)) + ' (uploaded, no link)');
+                    else if (file?.[0]?.[2]) src.set(n, title(file[0][2]) + (/^notebooks\//.test(file[0][0]?.[14]?.[0]) ? ' (NotebookLM notebook)' : ''));
                 }
                 const visuals = new Map((f['69'] || []).map(e => [e[0][0], e]));
                 return this.footnotes(v[4].trim(), src, pre).replace(/\n*(http:\/\/googleusercontent\.com\/visual_element_\d+)\n*/g,
