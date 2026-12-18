@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.7.1
+// @version      1.8.0
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -248,22 +248,23 @@
                     const i = lastUse.get(id);
                     if (i === undefined) throw new Error('open report not found');
                     const v = cands[i][30].find(v => v[0] === id);
-                    return {
-                        startDate: new Date(turns[i][4][0] * 1000),
-                        turns: [{ role: 'assistant', label: this.reportLabel, md: Md.shiftHeadings(this.reportMd(v)) }]
-                    };
+                    const report = [{ role: 'assistant', label: this.reportLabel, md: Md.shiftHeadings(this.reportMd(v)) }];
+                    return { startDate: new Date(turns[i][4][0] * 1000), turns: report, warnings: this.leftovers(report) };
                 }
                 const out = turns.flatMap((t, i) => [
                     // A blank line before a lone ---/=== line keeps it a rule instead of a setext heading.
                     { role: 'user', label: this.labels.user, md: Md.shiftHeadings(t[2][0][0].trim().replace(/^(.*\S.*)\n([ \t]*(?:-+|=+)[ \t]*)$/gm, '$1\n\n$2')) },
                     { role: 'assistant', label: this.labels.assistant, md: Md.shiftHeadings(this.apiMd(cands[i], i, lastUse)) }
                 ]);
-                const warnings = [];
-                const left = out.flatMap(t => t.md.match(/http:\/\/googleusercontent\.com\/\w+\/\d+/g) || []);
-                if (left.length) warnings.push(`${left.length} unresolved placeholder(s): ${[...new Set(left.map(u => u.split('/')[3]))].join(', ')}`);
+                const warnings = this.leftovers(out);
                 const noUrl = cands.flatMap(c => c[2]?.[1] || []).filter(ci => !ci[2]?.some(s => s[0])).length;
                 if (noUrl) warnings.push(`${noUrl} web citation(s) without a URL were dropped`);
                 return { startDate: new Date(turns[0][4][0] * 1000), turns: out, warnings };
+            },
+            // Placeholders come as ".../type/N" (immersive_entry_chip/0) or ".../type_N" (visual_element_1).
+            leftovers(turns) {
+                const left = turns.flatMap(t => t.md.match(/http:\/\/googleusercontent\.com\/\w+(?:\/\d+)?/g) || []);
+                return left.length ? [`${left.length} unresolved placeholder(s): ${[...new Set(left.map(u => u.split('/')[3].replace(/_\d+$/, '')))].join(', ')}`] : [];
             },
             // Response Markdown with ` ([Source: title](url))` after each cited span, and canvas and Deep Research
             // plan placeholders replaced by their content.
@@ -282,8 +283,7 @@
                     pos = end;
                 }
                 t += dec.decode(bytes.slice(pos));
-                // [12] holds an object keyed by content type, at a varying index.
-                const extra = Object.assign({}, ...(c[12] || []).filter(x => x && typeof x === 'object' && !Array.isArray(x)));
+                const extra = this.fields(c[12]);
                 // Answers grounded in attached Google Docs cite with "[cite: n]" too. "44" is [[marker], sources] per
                 // marker, the sources in the marker's number order as [, [[, , title, …]]], with no URL.
                 const src = new Map();
@@ -320,13 +320,41 @@
                 if (!nums.length) return md;
                 return md + '\n\n**Sources**\n\n' + nums.map(n => `[^${pre}${n}]: ${src.get(n)}`).join('\n');
             },
-            // A Deep Research report's [5][0]["44"] lists each marker's sources as [, , , [[favicon, url, title, …], number, …]].
+            // A Deep Research report's [5] fields: "44" lists each marker's sources as [, , , [[favicon, url, title, …], number, …]];
+            // "69" holds the visuals (see visual()).
             reportMd(v, pre) {
-                const src = new Map();
-                for (const [, list] of v[5]?.[0]?.['44'] || []) for (const s of list) {
+                const f = this.fields(v[5]), src = new Map();
+                for (const [, list] of f['44'] || []) for (const s of list) {
                     src.set(s[3][1], `[${(s[3][0][2] || 'link').replace(/[\[\]]/g, '')}](${Md.url(s[3][0][1])})`);
                 }
-                return this.footnotes(v[4].trim(), src, pre);
+                const visuals = new Map((f['69'] || []).map(e => [e[0][0], e]));
+                return this.footnotes(v[4].trim(), src, pre).replace(/\n*(http:\/\/googleusercontent\.com\/visual_element_\d+)\n*/g,
+                    (m, ph) => visuals.has(ph) ? `\n\n${this.visual(visuals.get(ph))}\n\n` : m);
+            },
+            // A visual is [[placeholder, , title, caption HTML, type], html, html, [], [, image], [, snapshot], …]. IMAGE is a
+            // chart picture wrapped in HTML, so it becomes the picture. CODE is an interactive page whose script builds its
+            // content from a data object, so its source goes verbatim into an html fence.
+            visual([[, , title, caption, type], html, , , image]) {
+                const text = s => s.replace(/<\/?(?:b|strong)>/g, '**').replace(/<[^>]+>/g, '')
+                    .replace(/&(lt|gt|quot|#39|amp);/g, (m, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' })[e]);
+                const out = [`**Visual: ${text(title || '')}**`];
+                if (type === 'IMAGE' && image?.[1]) out.push(`![${(title || 'chart').replace(/[\[\]]/g, '')}](${Md.url(image[1])})`);
+                if (caption) out.push(text(caption));
+                if (type !== 'IMAGE' || !image?.[1]) {
+                    const fence = '`'.repeat(Math.max(3, ...(html.match(/`+/g) || []).map(r => r.length + 1)));
+                    out.push(`${fence}html\n${html.trim()}\n${fence}`);
+                }
+                return out.join('\n\n');
+            },
+            // JSPB arrays: field n sits at index n-1 or, once fields get sparse, in a trailing object under key "n".
+            // A turn's [12] came in both forms (verified 2026-12-18).
+            fields(a) {
+                const o = {};
+                (a || []).forEach((x, i) => {
+                    if (x && typeof x === 'object' && !Array.isArray(x)) Object.assign(o, x);
+                    else if (x != null) o[i + 1] = x;
+                });
+                return o;
             }
         },
         claude: {
