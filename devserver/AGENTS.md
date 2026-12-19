@@ -31,7 +31,7 @@ Site notes (verified 2026-11-09):
 - Gemini: the CSP blocks `fetch` to localhost (so use the relay) but allows `eval`. Trusted Types is enforced. The harness evaluates through a named policy (`exportAiChatDev`) and leaves `trustedTypes.defaultPolicy` null, so an `innerHTML` write in the script still throws as it would under Violentmonkey.
 - claude.ai: `fetch` to localhost works, but `script-src` has no `'unsafe-eval'`. The harness falls back to an inline `<script>` carrying the page's own nonce.
 - chatgpt.com (verified 2026-11-28): the CSP blocks `fetch` to localhost, so use the relay, as on Gemini.
-- grok.com (verified 2026-12-19): the CSP blocks `fetch` to localhost, so use the relay; `eval` works. On `/share/…` pages the relay popup didn't deliver the script (two clicks, no `Cross-Origin-Opener-Policy` header; cause unknown).
+- grok.com (verified 2026-12-19): the CSP blocks `fetch` to localhost, so use the relay. There's no `unsafe-eval`, so the harness falls back to the nonce `<script>`, as on claude.ai. On `/share/…` pages the relay popup didn't deliver the script (two clicks, no `Cross-Origin-Opener-Policy` header; cause unknown).
 - Navigate to other chats through the site's own links (`a[href*="/app/"]` on Gemini). A full page load drops the injected script.
 
 ## Export and check

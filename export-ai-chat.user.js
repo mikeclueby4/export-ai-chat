@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.9.0
+// @version      1.9.1
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -238,6 +238,11 @@
                     try { args = Object.entries(JSON.parse(m.toolArgsJson || '{}')).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', '); } catch { }
                     md += `\n\n*[Live card, not exported: ${m.toolName}${args ? ` (${args})` : ''}]*`;
                 }
+                // The text has no citation markers; list the web results the page counts as "N sources", one per URL.
+                const seen = new Set();
+                const sources = (r.webSearchResults || []).filter(w => w?.url && !seen.has(w.url) && seen.add(w.url))
+                    .map(w => `- [${(w.title || w.url).replace(/[\[\]\n]/g, ' ').trim()}](${Md.url(w.url)})`);
+                if (sources.length) md += `\n\n**Sources**\n\n${sources.join('\n')}`;
                 return md;
             }
         },
