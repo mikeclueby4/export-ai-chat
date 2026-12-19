@@ -2,7 +2,7 @@
 // @name         Export ChatGPT/Gemini/Grok/Claude Chat -> MD, JSON, CSV, TXT, HTML
 // @description  Export ChatGPT, Gemini, Grok, Claude conversations to Markdown, JSON, CSV, TXT, HTML
 // @namespace    mikeclueby4/export-ai-chat
-// @version      1.8.1
+// @version      1.9.0
 // @author       mikeclueby4, Kairox
 // @include      *://chatgpt.com/*
 // @include      *://grok.com/*
@@ -182,16 +182,63 @@
             match: h => h.includes('grok.com'),
             labels: { user: 'You said', assistant: 'Grok said' },
             title: () => document.title,
-            titleSuffix: /\s*[-|]\s*Grok$/,
-            // No role marker known; assume strict alternation.
-            turns: () => [...document.querySelectorAll('div.message-bubble')]
-                .map((el, i) => ({ el, role: i % 2 ? 'assistant' : 'user' })),
-            content: el => el,
-            skip: '',
-            hook(el, ctx, md) {
-                if (el.matches('div.not-prose') && el.querySelector('code')) {
-                    return md.fence(ctx, el.querySelector('div > div > span')?.textContent, el.querySelector('code').textContent);
+            titleSuffix: /\s*[-|]\s*(Shared )?Grok( Conversation)?$/,
+            // DOM selectors are only used for HTML export, which copies the rendered turns (also on /share/ pages).
+            // Each message starts with an <h2> "You" / "Grok"; the user's text is a <span>, the answer a <div>.
+            turns: () => [...document.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]')]
+                .map(el => ({ el, role: el.matches('[data-testid="user-message"]') ? 'user' : 'assistant' })),
+            label: t => t.el.querySelector(':scope > h2')?.textContent,
+            content: el => el.querySelector(':scope > :not(h2):not([data-testid])') || el,
+            // All other formats come from the web client's conversation API (verified 2026-12-19): every response,
+            // with the answer as raw Markdown. Share pages have no conversation id, so they export HTML only.
+            async api() {
+                const id = location.pathname.match(/\/c\/([\w-]+)/)?.[1];
+                if (!id) throw new Error('no conversation id in URL');
+                const base = `/rest/app-chat/conversations/${id}`;
+                const meta = await Util.fetchJson(base);
+                const { responseNodes: nodes } = await Util.fetchJson(`${base}/response-node?includeThreads=true`);
+                const { responses } = await Util.fetchJson(`${base}/load-responses`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ responseIds: nodes.map(n => n.responseId) })
+                });
+                // The nodes hold every branch; walk back from the shown response (?rid=) or the last one.
+                const byId = new Map(responses.map(r => [r.responseId, r]));
+                const rid = new URLSearchParams(location.search).get('rid');
+                const branch = [];
+                for (let r = byId.get(byId.has(rid) ? rid : nodes.at(-1)?.responseId); r; r = byId.get(r.parentResponseId)) branch.unshift(r);
+                const turns = branch.map(r => {
+                    const role = r.sender === 'human' ? 'user' : 'assistant';
+                    return { role, label: this.labels[role], md: Md.shiftHeadings(this.apiMd(r)) };
+                });
+                const text = turns.map(t => t.md).join('\n').replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1`*$/gm, '').replace(/`[^`\n]*`/g, '');
+                const left = (text.match(/<(grok|xai):[\w-]+/g) || []).length;
+                return { startDate: new Date(meta.createTime), turns, warnings: left ? [`${left} unconverted Grok tag(s)`] : [] };
+            },
+            // Generated images become ![prompt](url) where their <grok:render> tag was. Weather, sports and other live
+            // cards are drawn from data fetched at render time, with no position in the text, so each gets a note at
+            // the end. Thinking, tool calls and web search results are dropped.
+            apiMd(r) {
+                if (r.sender === 'human') return (r.message || '').trim();
+                const cards = new Map((r.cardAttachmentsJson || []).map(s => { try { const c = JSON.parse(s); return [c.id, c]; } catch { return []; } }));
+                // A tag can sit mid-sentence; like the page, show the image as a block before the line that holds it.
+                let md = (r.message || '').split('\n').map(line => {
+                    const imgs = [];
+                    line = line.replace(/<grok:render\b[^>]*\bcard_id="([^"]+)"[^>]*>\s*<\/grok:render>/g, (tag, cid) => {
+                        const url = cards.get(cid)?.image_chunk?.imageUrl;
+                        if (!url) return tag;
+                        const alt = (cards.get(cid).prompt || 'Generated image').replace(/[\[\]\n]/g, ' ');
+                        imgs.push(`![${alt}](${Md.url(new URL(url, 'https://assets.grok.com/').href)})`);
+                        return '';
+                    });
+                    return imgs.length ? `${imgs.join('\n\n')}\n\n${line}` : line;
+                }).join('\n').trim();
+                const live = (r.steps || []).flatMap(s => s.toolUsageCards || []).map(c => c.mcp).filter(m => m?.toolName && m.toolName !== 'create_image');
+                for (const m of live) {
+                    let args = '';
+                    try { args = Object.entries(JSON.parse(m.toolArgsJson || '{}')).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', '); } catch { }
+                    md += `\n\n*[Live card, not exported: ${m.toolName}${args ? ` (${args})` : ''}]*`;
                 }
+                return md;
             }
         },
         gemini: {
